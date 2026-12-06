@@ -1,0 +1,88 @@
+name: build-dist
+
+# 上游 cc004/autopcr 有新提交时，自动打一个手机端能直接用的代码包，
+# 挂到 Release 上；App 里「代码更新」的地址指向
+#   https://github.com/<owner>/<repo>/releases/latest/download
+# 即可做到「从仓库进更新」，不需要任何服务器。
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # 每 6 小时检查一次（GitHub 的 cron 是 UTC）
+  workflow_dispatch:          # 也可以手动点一次
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write             # 需要创建 Release
+
+jobs:
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拉取上游源码
+        run: |
+          set -euo pipefail
+          curl -fsSL -o upstream.tar.gz "https://codeload.github.com/cc004/autopcr/tar.gz/refs/heads/main"
+          mkdir -p upstream
+          tar -xzf upstream.tar.gz -C upstream --strip-components=1
+          echo "upstream HEAD: $(cat upstream/.git* 2>/dev/null || true)"
+
+      - name: 构建代码包（裁剪 + 注入手机端补丁）
+        run: |
+          set -euo pipefail
+          python3 build_dist.py \
+            --src upstream \
+            --bridge bridge/mobile_main.py \
+            --out dist \
+            --notes "自动构建：cc004/autopcr@main 最新提交"
+          cat dist/autopcr_update.json
+
+      - name: 读取版本信息
+        id: info
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          m = json.load(open("dist/autopcr_update.json", encoding="utf-8"))
+          print("commit=" + m["commit"])
+          print("content=" + m["content_sha256"])
+          print("size=" + str(m["size"]))
+          PY
+
+      - name: 和线上已发布版本比较
+        id: diff
+        run: |
+          set -uo pipefail
+          URL="https://github.com/${{ github.repository }}/releases/latest/download/autopcr_update.json"
+          if curl -fsSL "$URL" -o prev.json; then
+            OLD=$(python3 -c "import json;print(json.load(open('prev.json'))['content_sha256'])")
+            NEW="${{ steps.info.outputs.content }}"
+            echo "线上=$OLD 本次=$NEW"
+            if [ "$OLD" = "$NEW" ]; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              echo "代码没变化，跳过发布"
+              exit 0
+            fi
+          else
+            echo "还没有已发布的版本，首次发布"
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: 发布 Release
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="autopcr-${{ steps.info.outputs.commit }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "该版本已经发布过（$TAG），跳过"
+            exit 0
+          fi
+          gh release create "$TAG" \
+            dist/autopcr_code.zip \
+            dist/autopcr_update.json \
+            --title "autopcr ${{ steps.info.outputs.commit }}" \
+            --notes-file dist/notes.md

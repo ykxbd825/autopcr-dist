@@ -1,0 +1,5 @@
+dist/
+upstream/
+upstream.tar.gz
+prev.json
+__pycache__/
