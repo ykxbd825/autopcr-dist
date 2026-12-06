@@ -60,8 +60,9 @@ jobs:
           set -uo pipefail
           URL="https://github.com/${{ github.repository }}/releases/latest/download/autopcr_update.json"
           if curl -fsSL "$URL" -o prev.json; then
-            OLD=$(python3 -c "import json;print(json.load(open('prev.json'))['content_sha256'])")
-            NEW="${{ steps.info.outputs.content }}"
+            # 同时比内容指纹和提交号：内容没变但标签写错了也要重新发一次
+            OLD=$(python3 -c "import json;m=json.load(open('prev.json'));print(m['content_sha256']+'|'+m['commit'])")
+            NEW="${{ steps.info.outputs.content }}|${{ steps.info.outputs.commit }}"
             echo "线上=$OLD 本次=$NEW"
             if [ "$OLD" = "$NEW" ]; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
