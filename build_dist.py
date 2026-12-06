@@ -73,11 +73,15 @@ def should_drop(rel: str) -> bool:
 
 
 def git_commit(src: str) -> str:
-    for args in (["git", "-C", src, "rev-parse", "--short", "HEAD"],):
+    """上游版本号。注意：src 常常是另一个 git 仓库里的子目录（CI 里就是），
+    直接 `git -C src rev-parse` 会顺着父目录找到错的仓库，所以必须先确认 src 自己是仓库。"""
+    if os.path.isdir(os.path.join(src, ".git")):
         try:
-            return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL).strip()
+            return subprocess.check_output(
+                ["git", "-C", src, "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL
+            ).strip()
         except Exception:
-            continue
+            pass
     # tarball 解压出来的目录名通常就是 autopcr-<sha>
     name = os.path.basename(os.path.abspath(src))
     if name.startswith("autopcr-"):

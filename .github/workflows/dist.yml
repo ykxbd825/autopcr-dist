@@ -27,7 +27,9 @@ jobs:
           curl -fsSL -o upstream.tar.gz "https://codeload.github.com/cc004/autopcr/tar.gz/refs/heads/main"
           mkdir -p upstream
           tar -xzf upstream.tar.gz -C upstream --strip-components=1
-          echo "upstream HEAD: $(cat upstream/.git* 2>/dev/null || true)"
+          SHA=$(git ls-remote https://github.com/cc004/autopcr.git refs/heads/main | cut -c1-7)
+          echo "upstream HEAD: $SHA"
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
 
       - name: 构建代码包（裁剪 + 注入手机端补丁）
         run: |
@@ -36,7 +38,8 @@ jobs:
             --src upstream \
             --bridge bridge/mobile_main.py \
             --out dist \
-            --notes "自动构建：cc004/autopcr@main 最新提交"
+            --commit "$UPSTREAM_SHA" \
+            --notes "自动构建：cc004/autopcr@main （$UPSTREAM_SHA）"
           cat dist/autopcr_update.json
 
       - name: 读取版本信息
