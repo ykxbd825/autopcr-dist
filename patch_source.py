@@ -33,12 +33,10 @@ except ImportError:  # pragma: no cover - 仅手机端会走到
             super().__init__(self.description, *args)
 '''
 
-PROGRESS_INIT_OLD = """    def __init__(self, config: dict):
-        from .modulelistmgr import ModuleListManager
-        self.modules_list: ModuleListManager = ModuleListManager(self)
-        self.config = config
-"""
-PROGRESS_INIT_NEW = PROGRESS_INIT_OLD + "        self.progress_hook = None\n"
+# 注意：__init__ 的整段文本会被上游随时扩充（比如 3523fe4 多了 self._daily_warnings），
+# 所以只锚定最后那一行，并且在它后面插入 progress_hook。该行在 modulemgr.py 里唯一。
+PROGRESS_INIT_ANCHOR = "        self.config = config\n"
+PROGRESS_INIT_NEW = PROGRESS_INIT_ANCHOR + "        self.progress_hook = None\n"
 
 PROGRESS_CALL_OLD = """                    resp.result[module.key] = await module.do_from(client)
 """
@@ -95,11 +93,11 @@ def _patch_modulemgr(root: Path) -> bool:
     src = path.read_text(encoding="utf-8")
     if "self.progress_hook = None" in src:
         return False
-    if PROGRESS_INIT_OLD not in src:
+    if PROGRESS_INIT_ANCHOR not in src:
         raise PatchError(f"{path}: 找不到 __init__ 锚点，上游结构可能变了")
     if PROGRESS_CALL_OLD not in src:
         raise PatchError(f"{path}: 找不到 do_from 锚点，上游结构可能变了")
-    src = src.replace(PROGRESS_INIT_OLD, PROGRESS_INIT_NEW, 1)
+    src = src.replace(PROGRESS_INIT_ANCHOR, PROGRESS_INIT_NEW, 1)
     src = src.replace(PROGRESS_CALL_OLD, PROGRESS_CALL_NEW, 1)
     path.write_text(src, encoding="utf-8")
     return True
