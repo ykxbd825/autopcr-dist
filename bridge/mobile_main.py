@@ -36,6 +36,9 @@ EVENT_LOG = "log"             # data = {"message"}
 EVENT_ERROR = "error"         # data = {"message","traceback"}
 EVENT_READY = "ready"         # data = {"modules": 73}  数据库就绪、可以开始
 
+# 工具类模块（不在 daily 的 73 项里）：手机端只带这几个，界面上手动打开开关才会在清日常之后执行
+EXTRA_TOOL_KEYS = ("labyrinth_start_reroll",)
+
 
 _BASE_CWD = os.getcwd()
 
@@ -133,15 +136,29 @@ async def _run(base_dir, qid, acc, modules, config, on_event, is_admin=False):
             spec = user.generate_modules_info("daily")
             order = list(spec["order"])
             names = {k: (spec["info"].get(k) or {}).get("name", k) for k in order}
+            # —— 工具模块（网页版「工具」页里的那几个）——
+            try:
+                tool_spec = user.generate_modules_info("tool")
+            except Exception:  # noqa: BLE001
+                tool_spec = {}
+            tool_info = tool_spec.get("info") or {}
+            extra_order = [k for k in EXTRA_TOOL_KEYS if k in tool_info]
+            for k in extra_order:
+                names[k] = (tool_info.get(k) or {}).get("name", k)
 
             merged = dict(user.config or {})
             if modules is not None:
                 wanted = set(modules)
                 for key in order:
                     merged[key] = key in wanted
+                for key in extra_order:
+                    merged[key] = key in wanted
             if config:
                 merged.update(config)
             merged = _normalize_config(merged)
+            # 只有界面里明确打开开关的工具才会执行
+            extra_keys = [k for k in extra_order if merged.get(k)]
+            total_all = len(order) + len(extra_keys)
             # 落一份真正用于跑日常的配置（列表已纠正成数组），排错时看它而不是看原始入参
             _dump_for_debug(base_dir, json.dumps(merged, ensure_ascii=False))
 
@@ -153,9 +170,9 @@ async def _run(base_dir, qid, acc, modules, config, on_event, is_admin=False):
                 "status": str(getattr(getattr(result, "status", None), "value", getattr(result, "status", ""))),
                 "log": getattr(result, "log", None) or "",
                 "done": done,
-                "total": total,
+                "total": total_all,
             })
-            _emit(on_event, EVENT_READY, {"modules": len(order)})
+            _emit(on_event, EVENT_READY, {"modules": total_all})
             try:
                 res = await user.do_daily(is_admin)
             finally:
@@ -174,7 +191,32 @@ async def _run(base_dir, qid, acc, modules, config, on_event, is_admin=False):
             except Exception:
                 pass
 
-            done = {"status": status, "path": path, "summary": summary, "total": len(order)}
+            # —— 工具模块：日常跑完后，按界面开关依次执行 ——
+            extras = []
+            for i, key in enumerate(extra_keys):
+                _emit(on_event, EVENT_LOG, {"message": f"开始执行工具：{names.get(key, key)}"})
+                _emit(on_event, EVENT_PROGRESS, {
+                    "key": key, "name": names.get(key, key), "status": "执行中",
+                    "log": "", "done": len(order) + i, "total": total_all,
+                })
+                try:
+                    user.config = merged
+                    info_res = await user.do_from_key(dict(merged), key, is_admin)
+                    mres = info_res.get_result()
+                    mstatus = str(getattr(getattr(info_res, "status", None), "value", info_res.status))
+                    mlog = getattr(mres, "log", "") or ""
+                except Exception as e:  # noqa: BLE001
+                    mstatus, mlog = "错误", f"{type(e).__name__}: {e}"
+                finally:
+                    user.config = backup
+                summary[mstatus] = summary.get(mstatus, 0) + 1
+                extras.append({"key": key, "name": names.get(key, key), "status": mstatus, "log": mlog})
+                _emit(on_event, EVENT_PROGRESS, {
+                    "key": key, "name": names.get(key, key), "status": mstatus,
+                    "log": mlog, "done": len(order) + i + 1, "total": total_all,
+                })
+
+            done = {"status": status, "path": path, "summary": summary, "total": total_all, "extras": extras}
             _emit(on_event, EVENT_DONE, done)
             return done
 
